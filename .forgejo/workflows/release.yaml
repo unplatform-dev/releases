@@ -50,16 +50,26 @@ jobs:
         run: |
           set -eu
           base="http://platform-bot:${{ secrets.PLATFORM_BOT_TOKEN }}@forgejo.platform.svc:3000/unplatform"
-          rm -rf /tmp/p-unplatform /tmp/p-bootstrap /tmp/p-payload
+          rm -rf /tmp/p-unplatform /tmp/p-bootstrap /tmp/p-payload /tmp/p-head
           git clone --quiet --depth 1 "$base/unplatform" /tmp/p-unplatform
           git clone --quiet --depth 1 "$base/bootstrap"  /tmp/p-bootstrap
-          mkdir /tmp/p-payload
-          tar -xf /tmp/p-bootstrap/bootstrap/internal/engine/seedpayload.tar -C /tmp/p-payload deploy .forgejo
-          diff -r /tmp/p-payload/deploy   /tmp/p-unplatform/deploy   &&           diff -r /tmp/p-payload/.forgejo /tmp/p-unplatform/.forgejo || {
+          mkdir -p /tmp/p-payload /tmp/p-head
+          tar -xf /tmp/p-bootstrap/bootstrap/internal/engine/seedpayload.tar \
+            -C /tmp/p-payload deploy .forgejo
+          cp -r /tmp/p-unplatform/deploy /tmp/p-unplatform/.forgejo /tmp/p-head/
+          # A fresh install re-pins its own images — pinUnplatformdImageOp waits
+          # for the build IT triggered and commits that tag — so a payload
+          # carrying an older ts-sha is not stale in any way that reaches an
+          # environment, while every console Deploy would otherwise red this
+          # forever. Normalize the stamps; everything else must match exactly.
+          find /tmp/p-payload /tmp/p-head -type f -exec \
+            sed -i -e 's/:[0-9]\{8\}t[0-9]\{6\}-[0-9a-f]\{1,\}/:STAMP/g' {} +
+          if ! diff -r /tmp/p-payload/deploy /tmp/p-head/deploy ||
+             ! diff -r /tmp/p-payload/.forgejo /tmp/p-head/.forgejo; then
             echo "seed payload is stale vs unplatform HEAD — refusing to cut." >&2
             echo "Regenerate in bootstrap (gensnapshot -unplatform), land it, re-dispatch." >&2
             exit 1
-          }
+          fi
 
       # Shallow: only the tip's manifests go in the artifact, never history.
       # A failure here must stop the job — an artifact silently missing uncli's
