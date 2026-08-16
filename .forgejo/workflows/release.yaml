@@ -54,8 +54,13 @@ jobs:
           git clone --quiet --depth 1 "$base/unplatform" /tmp/p-unplatform
           git clone --quiet --depth 1 "$base/bootstrap"  /tmp/p-bootstrap
           mkdir -p /tmp/p-payload /tmp/p-head
-          tar -xf /tmp/p-bootstrap/bootstrap/internal/engine/seedpayload.tar \
-            -C /tmp/p-payload deploy .forgejo
+          # The WHOLE archive, not `tar -xf … deploy .forgejo`: buildTar writes
+          # file entries only, no directory headers, so there is no member
+          # NAMED `deploy` — GNU tar hides that by matching path prefixes,
+          # busybox (this runner is Alpine) answers "deploy: not found in
+          # archive" and the cut dies. Extracting everything costs 4MB and
+          # depends on nothing.
+          tar -xf /tmp/p-bootstrap/bootstrap/internal/engine/seedpayload.tar -C /tmp/p-payload
           cp -r /tmp/p-unplatform/deploy /tmp/p-unplatform/.forgejo /tmp/p-head/
           # A fresh install re-pins its own images — pinUnplatformdImageOp waits
           # for the build IT triggered and commits that tag — so a payload
@@ -64,8 +69,12 @@ jobs:
           # forever. Normalize the stamps; everything else must match exactly.
           find /tmp/p-payload /tmp/p-head -type f -exec \
             sed -i -e 's/:[0-9]\{8\}t[0-9]\{6\}-[0-9a-f]\{1,\}/:STAMP/g' {} +
-          if ! diff -r /tmp/p-payload/deploy /tmp/p-head/deploy ||
-             ! diff -r /tmp/p-payload/.forgejo /tmp/p-head/.forgejo; then
+          # git, not diff: the runner ships git, curl, nodejs and buildctl and
+          # nothing else on purpose — `diff -r` is not a tool this image
+          # promises. --no-index compares two plain trees and prints the real
+          # difference, which is what an operator needs to see here.
+          if ! git diff --no-index --stat /tmp/p-payload/deploy /tmp/p-head/deploy ||
+             ! git diff --no-index --stat /tmp/p-payload/.forgejo /tmp/p-head/.forgejo; then
             echo "seed payload is stale vs unplatform HEAD — refusing to cut." >&2
             echo "Regenerate in bootstrap (gensnapshot -unplatform), land it, re-dispatch." >&2
             exit 1
