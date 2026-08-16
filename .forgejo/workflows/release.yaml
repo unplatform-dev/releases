@@ -145,9 +145,31 @@ jobs:
             artifact/deploy/apps/unplatformd/unplatformd.yaml | head -1)" || true
           echo "pinned tag read as: [${pinned:-}]"
           if [ -n "${pinned:-}" ]; then
-            find artifact/deploy -type f -exec sed -i \
-              "s|unplatform/unplatformd:latest|unplatform/unplatformd:${pinned}|g" {} + || \
-              echo "WARNING: the rewrite pass errored — refs may still float" >&2
+            # Per YAML DOCUMENT, skipping Jobs: a Job's spec.template is
+            # immutable, so rewriting one makes every later apply fail with
+            # "field is immutable" and wedges the whole Kustomization — which
+            # is exactly what the first flipped reconcile hit on
+            # Job/wildcard-initial. That Job runs once at install, when
+            # :latest IS the freshly built image; the CronJobs beside it run
+            # for the life of the environment, and those are the ones that
+            # matter.
+            cat > /tmp/stamp.awk <<'AWK'
+function flush(   isJob) {
+  if (doc == "") return
+  isJob = (doc ~ /(^|\n)kind: Job([ \t]*(#.*)?)?\n/)
+  if (!isJob) gsub(/unplatform\/unplatformd:latest/, "unplatform/unplatformd:" PIN, doc)
+  else if (doc ~ /unplatform\/unplatformd:latest/) print "  left a Job floating (immutable template): " FILENAME > "/dev/stderr"
+  printf "%s", doc
+  doc = ""
+}
+/^---[ \t]*$/ { flush(); print; next }
+{ doc = doc $0 "\n" }
+END { flush() }
+AWK
+            for f in $(grep -rl "unplatform/unplatformd:latest" artifact/deploy || true); do
+              awk -v PIN="$pinned" -f /tmp/stamp.awk "$f" > "$f.stamped" && mv "$f.stamped" "$f" || \
+                echo "WARNING: could not stamp $f" >&2
+            done
             echo "floats remaining:"
             grep -rn "image:.*unplatform/unplatformd:latest" artifact/deploy || echo "  none"
           else
