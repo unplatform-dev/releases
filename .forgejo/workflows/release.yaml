@@ -1,0 +1,91 @@
+# Cut a release: package every manifest the platform reconciles as ONE OCI
+# artifact, tagged with a stamp and re-pointed by `current`.
+#
+# Deliberately manual (workflow_dispatch). Publishing a release is an act, not a
+# side effect of a push — and the converger takes `current` by EQUALITY, so moving
+# it is what rolls the fleet, in either direction. Re-running against an older
+# release repo commit is therefore the rollback.
+#
+# ── What this job does NOT do yet, and the exact change to make it ──────────────
+#
+# It does not mirror images to r.unplatform.dev, and it does not rewrite the
+# `image:` refs inside the manifests. They still name forgejo.platform.svc:3000,
+# the in-cluster registry, exactly as they do in git today.
+#
+# That is on purpose. Rewriting the refs to r.unplatform.dev BEFORE the images are
+# mirrored there would produce an artifact whose pods cannot pull — and the first
+# environment to converge on it is this one, the dogfood box. So the ref rewrite
+# and the image sync land together, in the phase that adds the sync, not here.
+#
+# When they do, this job gains one step (copy the four platform images + the BOM's
+# third-party pins into zot) and one sed over the assembled tree. Nothing else in
+# the design changes.
+name: release
+on:
+  workflow_dispatch: {}
+
+jobs:
+  cut:
+    runs-on: unrunner
+    steps:
+      - uses: actions/checkout@v4
+
+      # The stamp names the RELEASE, not any one repo: a release is a set of
+      # components from three repos, so it cannot borrow one of their shas. Same
+      # lex-sortable ts-sha shape every other build here uses, so the existing
+      # tsShaTag regex (uncli/update.go) reads it unchanged.
+      - name: Compute the release stamp
+        id: stamp
+        run: |
+          ts="$(date -u +'%Y%m%dt%H%M%S')"
+          sha="$(echo "${{ github.sha }}" | cut -c1-12)"
+          echo "stamp=${ts}-${sha}" >> "$GITHUB_OUTPUT"
+          echo "cutting ${ts}-${sha}"
+
+      # Shallow: only the tip's manifests go in the artifact, never history.
+      # A failure here must stop the job — an artifact silently missing uncli's
+      # deploy/ would leave every workspace without a grid and look like a
+      # successful release.
+      - name: Assemble the manifest tree
+        run: |
+          set -eu
+          base="http://platform-bot:${{ secrets.PLATFORM_BOT_TOKEN }}@forgejo.platform.svc:3000/unplatform"
+          rm -rf /tmp/c-unplatform /tmp/c-uncli artifact
+          git clone --quiet --depth 1 "$base/unplatform" /tmp/c-unplatform
+          git clone --quiet --depth 1 "$base/uncli"      /tmp/c-uncli
+          mkdir -p artifact/uncli
+          cp -r /tmp/c-unplatform/deploy artifact/deploy
+          cp -r /tmp/c-uncli/deploy       artifact/uncli/deploy
+          # Record what went in. The artifact must be able to answer "which commits
+          # is this?" without anyone consulting a CI log that ages out.
+          {
+            echo "stamp: ${{ steps.stamp.outputs.stamp }}"
+            echo "unplatform: $(git -C /tmp/c-unplatform rev-parse HEAD)"
+            echo "uncli: $(git -C /tmp/c-uncli rev-parse HEAD)"
+            echo "release: ${{ github.sha }}"
+          } > artifact/RELEASE
+          test -f artifact/deploy/clusters/flatcar-k3s/sync.yaml || {
+            echo "unplatform's deploy/ did not land — refusing to cut a thin release" >&2; exit 1; }
+          test -f artifact/uncli/deploy/unroll.yaml || {
+            echo "uncli's deploy/ did not land — a release without unroll strands every workspace" >&2; exit 1; }
+          echo "assembled $(find artifact -type f | wc -l) files"
+
+      # Two tags, ONE build: `current` is what the converger reads, and it must
+      # name the identical bytes as the stamp it resolves to. Pushing them
+      # separately would let the two drift for the width of a failure.
+      #
+      # Registry: the in-cluster Forgejo registry for now, because the runner
+      # already holds its credentials (/root/.docker) and zot's push credential
+      # is a separate secret nothing wires up yet. Moving to r.unplatform.dev is a
+      # change to IMAGE below plus that credential — not a change to this design.
+      - name: Build + push the artifact
+        run: |
+          set -eu
+          IMAGE=forgejo.platform.svc:3000/unplatform/manifests
+          buildctl --addr tcp://buildkitd.ci.svc:1234 build \
+            --frontend dockerfile.v0 \
+            --local context=artifact \
+            --local dockerfile=. \
+            --opt filename=artifact.Dockerfile \
+            --output "type=image,\"name=${IMAGE}:${{ steps.stamp.outputs.stamp }},${IMAGE}:current\",push=true,registry.insecure=true"
+          echo "released ${{ steps.stamp.outputs.stamp }}"
