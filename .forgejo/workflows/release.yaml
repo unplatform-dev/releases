@@ -89,8 +89,21 @@ jobs:
           set -eu
           base="http://platform-bot:${{ secrets.PLATFORM_BOT_TOKEN }}@forgejo.platform.svc:3000/unplatform"
           rm -rf /tmp/c-unplatform /tmp/c-uncli artifact
-          git clone --quiet --depth 1 "$base/unplatform" /tmp/c-unplatform
-          git clone --quiet --depth 1 "$base/uncli"      /tmp/c-uncli
+          # Named, and NOT quiet: "Assemble the manifest tree failed" is a
+          # useless sentence when the step does two clones, two copies, a
+          # stamp read and three guards. A cut is dispatched by a human who
+          # then has to go read a log — so the log has to say which thing
+          # broke. (The guard step above already proves platform-bot can read
+          # unplatform and bootstrap; uncli is the one repo only this step
+          # touches, and read there is a grant nothing else would catch.)
+          for repo in unplatform uncli; do
+            echo "== cloning $repo"
+            git clone --depth 1 "$base/$repo" "/tmp/c-$repo" || {
+              echo "cannot read unplatform/$repo as platform-bot — the cut needs read on all three repos (unplatform, uncli, bootstrap)" >&2
+              exit 1
+            }
+          done
+          echo "== assembling"
           mkdir -p artifact/uncli
           cp -r /tmp/c-unplatform/deploy artifact/deploy
           cp -r /tmp/c-uncli/deploy       artifact/uncli/deploy
@@ -120,6 +133,7 @@ jobs:
           # every sibling say the same thing. No new build, no BOM entry — our
           # images are excluded from the BOM precisely because one stamp pins
           # them all.
+          echo "== stamping our own images"
           pinned="$(sed -n 's|.*image: forgejo.platform.svc:3000/unplatform/unplatformd:\([0-9]\{8\}t[0-9]\{6\}-[0-9a-f]\{1,\}\).*|\1|p' \
             artifact/deploy/apps/unplatformd/unplatformd.yaml | head -1)"
           test -n "$pinned" || {
