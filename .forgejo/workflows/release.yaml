@@ -42,6 +42,25 @@ jobs:
           echo "stamp=${ts}-${sha}" >> "$GITHUB_OUTPUT"
           echo "cutting ${ts}-${sha}"
 
+      # A release cut against a stale seed is precisely "environments not born
+      # current": the artifact would converge live envs to manifests the next
+      # fresh install cannot match. Same guard as check.yaml's payload job —
+      # keep the two in sync.
+      - name: Refuse to cut against a stale seed
+        run: |
+          set -eu
+          base="http://platform-bot:${{ secrets.PLATFORM_BOT_TOKEN }}@forgejo.platform.svc:3000/unplatform"
+          rm -rf /tmp/p-unplatform /tmp/p-bootstrap /tmp/p-payload
+          git clone --quiet --depth 1 "$base/unplatform" /tmp/p-unplatform
+          git clone --quiet --depth 1 "$base/bootstrap"  /tmp/p-bootstrap
+          mkdir /tmp/p-payload
+          tar -xf /tmp/p-bootstrap/bootstrap/internal/engine/seedpayload.tar -C /tmp/p-payload deploy .forgejo
+          diff -r /tmp/p-payload/deploy   /tmp/p-unplatform/deploy   &&           diff -r /tmp/p-payload/.forgejo /tmp/p-unplatform/.forgejo || {
+            echo "seed payload is stale vs unplatform HEAD — refusing to cut." >&2
+            echo "Regenerate in bootstrap (gensnapshot -unplatform), land it, re-dispatch." >&2
+            exit 1
+          }
+
       # Shallow: only the tip's manifests go in the artifact, never history.
       # A failure here must stop the job — an artifact silently missing uncli's
       # deploy/ would leave every workspace without a grid and look like a

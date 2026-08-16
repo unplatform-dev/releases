@@ -7,7 +7,14 @@
 # This workflow IS the deliverable of this repo. versions.yaml without it is what
 # the previous BOM was: correct on the day it was written, and never checked again.
 name: check
-on: [push]
+on:
+  push:
+  # The payload job also watches the clock: seed staleness is cross-repo rot
+  # that no single repo's pushes reliably surface (the old tar went 2.5 weeks
+  # stale on a green pipeline). Daily, plus on demand.
+  schedule:
+    - cron: "17 6 * * *"
+  workflow_dispatch: {}
 
 jobs:
   bom:
@@ -42,3 +49,35 @@ jobs:
             --local dockerfile=. \
             --opt filename=ci.Dockerfile \
             --opt target=check
+
+  # The freshness alarm (item #86, design #83): a fresh install seeds
+  # bootstrap's embedded payload, so if that payload's manifests disagree with
+  # unplatform HEAD, environments are born wrong — the exact rot that shipped
+  # a seed locking mains to a daemon the payload could not deploy. Red here
+  # means "regenerate the payload" (bootstrap: gensnapshot -unplatform).
+  #
+  # Deliberately manifests-only: deploy/ + .forgejo/ wedge installs when they
+  # drift; platform/ source drift just means slightly older binaries, and
+  # alarming on every source commit is alarm fatigue that gets ignored.
+  #
+  # NOT a required context anywhere: it reds for reasons outside any one PR's
+  # control. Its teeth are the release cut — release.yaml runs the same guard
+  # (keep the two in sync) and refuses to cut against a stale seed.
+  payload:
+    runs-on: unrunner
+    steps:
+      - name: The seeded manifests match unplatform HEAD
+        run: |
+          set -eu
+          base="http://platform-bot:${{ secrets.PLATFORM_BOT_TOKEN }}@forgejo.platform.svc:3000/unplatform"
+          rm -rf /tmp/p-unplatform /tmp/p-bootstrap /tmp/p-payload
+          git clone --quiet --depth 1 "$base/unplatform" /tmp/p-unplatform
+          git clone --quiet --depth 1 "$base/bootstrap"  /tmp/p-bootstrap
+          mkdir /tmp/p-payload
+          tar -xf /tmp/p-bootstrap/bootstrap/internal/engine/seedpayload.tar -C /tmp/p-payload deploy .forgejo
+          diff -r /tmp/p-payload/deploy   /tmp/p-unplatform/deploy   &&           diff -r /tmp/p-payload/.forgejo /tmp/p-unplatform/.forgejo || {
+            echo "the seed payload's manifests disagree with unplatform HEAD —" >&2
+            echo "a fresh install would be born wrong. Regenerate in bootstrap:" >&2
+            echo "  gensnapshot -unplatform <unplatform-checkout> && commit"    >&2
+            exit 1
+          }
