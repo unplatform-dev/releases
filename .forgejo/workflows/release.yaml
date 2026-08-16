@@ -273,6 +273,18 @@ jobs:
           # separately would let them name different bytes for the width of a
           # failure. Uniform, not just for the floats, so the eventual ref rewrite
           # is one rule with no exceptions.
+          # oci-mediatypes=true because zot refused the default. Measured
+          # 2026-08-16, first mirror dispatch:
+          #
+          #   415 Unsupported Media Type
+          #   PUT .../v2/unplatform/dev-workstation-v4/manifests/latest
+          #
+          # buildkit writes DOCKER manifest media types unless told otherwise;
+          # zot runs distSpecVersion 1.1.1 and takes the OCI ones. The artifact
+          # push above survives on the default only because it targets Forgejo's
+          # registry, which is laxer — same command shape, different strictness,
+          # which is why this failed on a step that looked identical to one that
+          # worked.
           for src in $refs; do
             repo="${src#forgejo.platform.svc:3000/}"; repo="${repo%:*}"
             dst="$ZOT/${src#forgejo.platform.svc:3000/}"
@@ -283,8 +295,15 @@ jobs:
               --local dockerfile=. \
               --opt filename=mirror.Dockerfile \
               --opt build-arg:SRC="$src" \
-              --output "type=image,\"name=${dst},${dst_stamped}\",push=true,registry.insecure=true" \
-              || { echo "could not mirror $src" >&2; exit 1; }
+              --output "type=image,\"name=${dst},${dst_stamped}\",push=true,registry.insecure=true,oci-mediatypes=true" \
+              || {
+                echo "could not mirror $src" >&2
+                echo "  If this is another 415 Unsupported Media Type: zot took neither" >&2
+                echo "  Docker nor OCI manifest types, so the next suspect is buildkit" >&2
+                echo "  attaching a provenance attestation — the push becomes an INDEX" >&2
+                echo "  carrying an in-toto manifest beside the image. Disable it with" >&2
+                echo "  --opt attest:provenance=disabled and try again." >&2
+                exit 1; }
           done
 
           # Verify by reading zot back, anonymously — its accessControl grants
