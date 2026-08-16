@@ -1,0 +1,108 @@
+# versions.yaml — THE BOM. The single source of truth for every pinned component.
+#
+# Reconstructed 2026-08-15 after the original was found to exist in no repo, no git
+# object, and no forge entry (see the release plan, Phase 0). Sources of the values below:
+#   - the 9 substrate pins    : bootstrap/internal/engine/versions_gen.go (generated once,
+#                               2026-07-13, never regenerated — that is the drift)
+#   - the ~18 image refs+tags : unplatform:deploy/** and the two Dockerfiles under deploy/
+#   - every <comp>.digest     : resolved 2026-08-15 against the live upstream registries
+#
+# Bump a pin HERE, run `genversions`, commit the result. `genversions -check` runs in CI and
+# goes red if any generated consumer drifts from this file. That check is the whole point:
+# the predecessor of this file had no check, and nothing noticed for a month.
+#
+# Consumers (both written by genversions):
+#   - bootstrap/internal/engine/versions_gen.go   the substrate consts
+#   - unplatform:deploy/**                        every `image:` line whose base appears here
+#
+# NOT here: unplatformd, unrunner, uncli, dev-workstation-v4. Those four are OURS, they are
+# built from source and always move together, so one release stamp pins all four. Putting
+# them here would mean a digest that cannot exist until after the release is cut.
+
+# ── substrate ───────────────────────────────────────────────────────────────────────────
+flatcar.version: 4593.2.3
+flatcar.channel: stable
+k3s.version: v1.36.1+k3s1
+cert-manager.version: v1.20.2
+mirror.hosted: https://r.unplatform.dev
+
+# ── non-image artifacts the install fetches (verified with `sha256sum -c` on the node) ──
+artifact.k3s-bin.sha256: a443db3fe9820cd93617ae67e4386d87c1514c1e96ceb30f4c2791c39065653c
+artifact.k3s-installer.sha256: d264d4d43f7c5a27b44de0075513fb22dfb02d0b7cd33ba7a3838cb822f4729c
+artifact.flatcar-install.sha256: 3ab8520d7f93a2b1ce43b37a419020103b1c07dcdae9d5110001507caf054722
+artifact.cert-manager.sha256: 1ce11cae912adecc69e6bb623435fafc9ed21505f9efff98bd71d7b80f01db1f
+
+# ── platform components ─────────────────────────────────────────────────────────────────
+forgejo.image: codeberg.org/forgejo/forgejo
+forgejo.tag: 16.0.1
+forgejo.digest: sha256:3eb3107bc9de4e9d6d9e539044e6c802dc0b7be351919a145540d4cb5422bf07
+
+forgejo-runner.image: code.forgejo.org/forgejo/runner
+forgejo-runner.tag: 6.3.1
+forgejo-runner.digest: sha256:5071e6832313bafe71577e05631bece88caff08fcfb372193e4a21941f4ed54b
+
+postgres.image: postgres
+postgres.tag: 18.4
+postgres.digest: sha256:a02db8cac496f15b094798a38254f14d6e00741f709360e5e00bb6668ea31636
+
+coder.image: ghcr.io/coder/coder
+coder.tag: v2.33.9
+coder.digest: sha256:492c6d31529bc1bd2595eb47a7c122e3502864699ff27a0cd15b9c2f1abd460b
+
+pocket-id.image: ghcr.io/pocket-id/pocket-id
+pocket-id.tag: v2.9.0
+pocket-id.digest: sha256:a2a38a96699d7483d65b5849b015d954f294938306a03a9c0699bc5b79554e86
+
+step-ca.image: smallstep/step-ca
+step-ca.tag: 0.30.2
+step-ca.digest: sha256:a2b17872915c193259b75a5474c398326f41bd199f0842093e52cf4182bc8270
+
+buildkit.image: moby/buildkit
+buildkit.tag: v0.18.2
+buildkit.digest: sha256:86c0ad9d1137c186e9d455912167df20e530bdf7f7c19de802e892bb8ca16552
+
+mox.image: r.xmox.nl/mox
+mox.tag: v0.0.15
+mox.digest: sha256:47497222e83679f95049329f12c5d8c4bfd3b809e62d4ffcfd508907e66b06a5
+
+zot.image: ghcr.io/project-zot/zot-linux-amd64
+zot.tag: v2.1.18
+zot.digest: sha256:34f18f783037f967dba10df02f9d4086c4d626f5643ef9f5e51e4a4547280a0b
+
+# ── infra ───────────────────────────────────────────────────────────────────────────────
+flux-source-controller.image: ghcr.io/fluxcd/source-controller
+flux-source-controller.tag: v1.8.0
+flux-source-controller.digest: sha256:c87d5a6ef18a449f2cbb7108fef0e8e9664cf405938674487e7b8aaef86b12b8
+
+flux-kustomize-controller.image: ghcr.io/fluxcd/kustomize-controller
+flux-kustomize-controller.tag: v1.8.0
+flux-kustomize-controller.digest: sha256:015fe21c0a788d39fed98664c3f4f7ee6dfc113dabc99748ee9c2d8bdf65bd89
+
+longhorn-manager.image: docker.io/longhornio/longhorn-manager
+longhorn-manager.tag: v1.12.0
+longhorn-manager.digest: sha256:fd245bae2e8254ed475073410f8462e95fab8783dd12d1c084777b5ab53bfb86
+
+longhorn-share-manager.image: docker.io/longhornio/longhorn-share-manager
+longhorn-share-manager.tag: v1.12.0
+longhorn-share-manager.digest: sha256:cb9d6863e4c694d82ab35f91184d9555c536ed292dad0c7dec94cb655e05787e
+
+longhorn-ui.image: docker.io/longhornio/longhorn-ui
+longhorn-ui.tag: v1.12.0
+longhorn-ui.digest: sha256:3870d52a2b0aa44e7f8a30d744cfe38a1a0bd130226d3f5d08795e76361ff0b7
+
+certmanager-controller.image: quay.io/jetstack/cert-manager-controller
+certmanager-controller.tag: v1.20.2
+certmanager-controller.digest: sha256:fe0623d7d04a382c888f03343a3a2da716e0d96ad3d5d790c0ebcbcb2a4329a5
+
+certmanager-cainjector.image: quay.io/jetstack/cert-manager-cainjector
+certmanager-cainjector.tag: v1.20.2
+certmanager-cainjector.digest: sha256:6f5a644135887b2aa7d5cc145072fa56421560e3586ff1f184358022d490f4e1
+
+certmanager-webhook.image: quay.io/jetstack/cert-manager-webhook
+certmanager-webhook.tag: v1.20.2
+certmanager-webhook.digest: sha256:baf651128b9f05c426cbd5e60e2036bf382c99ca270f49d0757d6f7d2452f4e5
+
+# ── image bases (build-time only; no `image:` line to rewrite, but pinned for the mirror) ─
+ubuntu.image: ubuntu
+ubuntu.tag: "24.04"
+ubuntu.digest: sha256:561618e2c15bf2397621dd04f96926663a3b5616c189cf7e38db7e82f5c538ea

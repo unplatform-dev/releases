@@ -1,0 +1,44 @@
+# The drift guard. Runs on every push, on every branch.
+#
+# The BOM lives here; its two consumers live in other repos. So the check fetches
+# them, assembles the one root `genversions` expects (versions.yaml + deploy/ +
+# bootstrap/internal/engine/), and runs `-check` over it. A drifted pin fails here.
+#
+# This workflow IS the deliverable of this repo. versions.yaml without it is what
+# the previous BOM was: correct on the day it was written, and never checked again.
+name: check
+on: [push]
+
+jobs:
+  bom:
+    runs-on: unrunner
+    steps:
+      - uses: actions/checkout@v4
+
+      # git is on the runner (it is Go that is missing), so the fetch is a plain
+      # step. --depth 1: only the tip's content is compared, never history.
+      #
+      # As platform-bot: the token that can read every consumer repo. A failure
+      # here must stop the job — a check that silently skipped a consumer would
+      # report green while that consumer drifted, which is the exact failure this
+      # repo was created to end.
+      - name: Fetch the BOM's consumers
+        run: |
+          set -eu
+          base="http://platform-bot:${{ secrets.PLATFORM_BOT_TOKEN }}@forgejo.platform.svc:3000/unplatform"
+          rm -rf /tmp/c-unplatform /tmp/c-bootstrap
+          git clone --quiet --depth 1 "$base/unplatform" /tmp/c-unplatform
+          git clone --quiet --depth 1 "$base/bootstrap"  /tmp/c-bootstrap
+          cp -r /tmp/c-unplatform/deploy ./deploy
+          mkdir -p bootstrap/internal/engine
+          cp /tmp/c-bootstrap/bootstrap/internal/engine/versions_gen.go \
+             bootstrap/internal/engine/versions_gen.go
+
+      - name: gofmt, go vet, go test, genversions -check (in buildkit)
+        run: |
+          buildctl --addr tcp://buildkitd.ci.svc:1234 build \
+            --frontend dockerfile.v0 \
+            --local context=. \
+            --local dockerfile=. \
+            --opt filename=ci.Dockerfile \
+            --opt target=check
