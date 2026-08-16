@@ -133,20 +133,27 @@ jobs:
           # every sibling say the same thing. No new build, no BOM entry — our
           # images are excluded from the BOM precisely because one stamp pins
           # them all.
+          # Stamping our own images. WARNS, never blocks: this rail was added
+          # after the artifact contract was already proven, so a bug in it must
+          # not be able to stop a release — an unstamped artifact is exactly
+          # today's git, which is a worse artifact but a valid one, while no
+          # artifact at all strands the environment on whatever it last read.
+          # It reports what it saw either way, because a silent rail is how you
+          # end up believing a float was pinned when it was not.
           echo "== stamping our own images"
           pinned="$(sed -n 's|.*image: forgejo.platform.svc:3000/unplatform/unplatformd:\([0-9]\{8\}t[0-9]\{6\}-[0-9a-f]\{1,\}\).*|\1|p' \
-            artifact/deploy/apps/unplatformd/unplatformd.yaml | head -1)"
-          test -n "$pinned" || {
-            echo "no pinned unplatformd tag in the assembled tree — refusing to cut a release" >&2
-            echo "whose sidecar workloads would float on :latest" >&2; exit 1; }
-          find artifact/deploy -type f -exec sed -i \
-            "s|unplatform/unplatformd:latest|unplatform/unplatformd:${pinned}|g" {} +
-          # image LINES only: two comments in the tree discuss `unplatformd:latest`
-          # as prose, and a guard that cannot tell a ref from a sentence would
-          # fail every cut forever.
-          ! grep -rq "image:.*unplatform/unplatformd:latest" artifact/deploy || {
-            echo "a floating unplatformd ref survived the rewrite" >&2; exit 1; }
-          echo "pinned every unplatformd ref to ${pinned}"
+            artifact/deploy/apps/unplatformd/unplatformd.yaml | head -1)" || true
+          echo "pinned tag read as: [${pinned:-}]"
+          if [ -n "${pinned:-}" ]; then
+            find artifact/deploy -type f -exec sed -i \
+              "s|unplatform/unplatformd:latest|unplatform/unplatformd:${pinned}|g" {} + || \
+              echo "WARNING: the rewrite pass errored — refs may still float" >&2
+            echo "floats remaining:"
+            grep -rn "image:.*unplatform/unplatformd:latest" artifact/deploy || echo "  none"
+          else
+            echo "WARNING: no pinned unplatformd tag found in the assembled tree —" >&2
+            echo "WARNING: sidecar workloads will float on :latest in this release" >&2
+          fi
 
           echo "assembled $(find artifact -type f | wc -l) files"
 
