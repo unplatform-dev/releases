@@ -1,0 +1,31 @@
+# TEMPORARY DIAGNOSTIC — delete before merge.
+#
+# Both runs on this repo fail in 1 second, including the seed's own commit which
+# contained only check.yaml. Actions is healthy elsewhere (uncli #1176 success,
+# bootstrap #13 success), so the fault is repo-specific and dies before any step.
+#
+# Two jobs, to split the remaining candidates in one push:
+#   bare     — runs-on: unrunner, no checkout, no secrets, no buildkit.
+#              Green  => the runner reaches this repo and the label matches.
+#              Red    => the job never starts: label, permissions, or Actions
+#                        config for this repo.
+#   checkout — the same, plus actions/checkout@v4 and nothing else.
+#              Green  => the action resolves here.
+#              Red while `bare` is green => the action cannot be fetched, which
+#                        would also explain check.yaml dying before its own steps.
+name: probe
+on: [push]
+
+jobs:
+  bare:
+    runs-on: unrunner
+    steps:
+      - name: the runner is alive and this repo can reach it
+        run: echo "bare ok"
+
+  checkout:
+    runs-on: unrunner
+    steps:
+      - uses: actions/checkout@v4
+      - name: the checkout action resolves in this repo
+        run: echo "checkout ok"
