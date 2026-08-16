@@ -105,15 +105,44 @@ so no `oras` or `crane` is involved, which matters: `unrunner` ships git, curl, 
 Both tags — `:<stamp>` and `:current` — are pushed from **one** build, so they can never
 name different bytes.
 
-### The two things it deliberately does not do yet
+### Mirroring the images
 
-It does not mirror images to `r.unplatform.dev`, and it does not rewrite the `image:` refs
-inside the manifests; they still name `forgejo.platform.svc:3000`, exactly as in git.
+The cut copies every image the artifact names into the release registry — zot, at
+`registry.apps.svc:5000` in-cluster, `r.<domain>` from outside. **This is what lets a
+customer pull the platform instead of building it**, and building it is the only reason
+`platform/` and `unui/` source still rides the seed payload.
 
-Rewriting the refs before the images are mirrored would produce an artifact whose pods
-cannot pull — and the first environment to converge on it is this one, the dogfood box. So
-the rewrite and the image sync land together, in the phase that adds the sync. When they do,
-this job gains one copy step and one `sed`; nothing else in the design changes.
+The list is read out of the assembled artifact, never a hand-kept roster: a new workload
+naming a new image of ours would otherwise be mirrored by nobody and fail to pull on a
+customer's box months later. Each copy is a `FROM` in `mirror.Dockerfile` — buildkit
+re-exports the layers under the new name — because `unrunner` has no `crane`, and pulling
+one in would mean mirroring `crane` first, which is this whole problem one layer up.
 
-The registry is likewise the in-cluster Forgejo one for now, because the runner already
-holds its credentials and zot's push credential is a separate secret nothing wires up yet.
+The step then reads zot back **anonymously** to confirm each tag arrived. Anonymous read is
+zot's configured policy (`anonymousPolicy: ["read"]`), and it is also why a customer needs no
+pull credential.
+
+#### Prerequisite: the `REGISTRY_PUSH_TOKEN` secret
+
+zot's push identity is the htpasswd user `unmirror`; the plaintext token lives in the
+`registry-push-token` Secret in namespace `apps` (kept separate from the htpasswd Secret so
+zot never mounts the plaintext). Copy it into an Actions secret named `REGISTRY_PUSH_TOKEN`:
+
+```sh
+kubectl -n apps get secret registry-push-token -o jsonpath='{.data.token}' | base64 -d
+```
+
+Without it the mirror step fails loudly and names the secret. It runs **after** the artifact
+push and hard-fails: the artifact must not be blocked by a newer rail, but a mirror that
+quietly does not run is how you find out on a customer's box that the images were never
+there.
+
+### What it still does not do
+
+It does not rewrite the `image:` refs. They still name `forgejo.platform.svc:3000`, so
+nothing consumes the mirrored copies yet and the mirror step cannot break a running cluster.
+
+That ordering is deliberate: a rewrite landing before the copies are proven would produce an
+artifact whose pods cannot pull, and the first environment to reconcile it is this one, the
+dogfood box. The rewrite is one `sed` over the assembled tree, once the copies have a green
+run behind them.

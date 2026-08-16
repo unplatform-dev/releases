@@ -201,3 +201,78 @@ jobs:
             --opt filename=artifact.Dockerfile \
             --output "type=image,\"name=${IMAGE}:${{ steps.stamp.outputs.stamp }},${IMAGE}:current\",push=true,registry.insecure=true"
           echo "released ${{ steps.stamp.outputs.stamp }}"
+
+      # Copy every image the artifact names into the release registry (zot), so a
+      # customer can pull the platform instead of BUILDING it. That is the last
+      # thing keeping platform/ and unui/ SOURCE in the seed payload: today a
+      # seeded environment's own CI builds unplatformd, because there is nowhere
+      # else for the image to come from.
+      #
+      # AFTER the artifact push, and hard-failing: the artifact is the thing that
+      # must not be blocked by a newer rail (same reasoning as the stamping step),
+      # but a mirror that quietly does not run is how you discover, on a customer's
+      # box, that the images were never there.
+      #
+      # Refs are NOT rewritten here. The artifact still says
+      # forgejo.platform.svc:3000, so nothing consumes these copies yet and this
+      # step cannot break a running cluster. Rewriting comes next, once the copies
+      # are proven — in that order, because a rewrite landing first would produce
+      # an artifact whose pods cannot pull, and the first environment to reconcile
+      # it is this one.
+      - name: Mirror our images into the release registry
+        env:
+          ZOT_USER: unmirror
+          ZOT_TOKEN: ${{ secrets.REGISTRY_PUSH_TOKEN }}
+        run: |
+          set -eu
+          export ZOT=registry.apps.svc:5000   # exported: the node program below reads it
+          if [ -z "${ZOT_TOKEN:-}" ]; then
+            echo "REGISTRY_PUSH_TOKEN is unset — the cut cannot populate the release registry." >&2
+            echo "It is the plaintext token in secret registry-push-token (namespace apps), user unmirror." >&2
+            exit 1
+          fi
+
+          # buildctl forwards credentials from the local docker config, so both
+          # registries must appear in ONE config: forgejo to pull, zot to push.
+          # Built with node (the runner has it — it is Go that is missing) rather
+          # than a heredoc: a heredoc body must start at column 0, which would end
+          # this YAML block scalar and make the file unparseable.
+          export DOCKER_CONFIG="$(mktemp -d)"
+          node -e 'const fs=require("fs"),p="/root/.docker/config.json";
+            let c={}; try{c=JSON.parse(fs.readFileSync(p,"utf8"))}catch(e){}
+            c.auths=c.auths||{};
+            c.auths[process.env.ZOT]={auth:Buffer.from(process.env.ZOT_USER+":"+process.env.ZOT_TOKEN).toString("base64")};
+            fs.writeFileSync(process.env.DOCKER_CONFIG+"/config.json",JSON.stringify(c));' \
+            || { echo "could not compose the registry credentials" >&2; exit 1; }
+
+          # The list comes from the artifact, never a hand-kept roster: a new
+          # workload referencing a new image of ours would otherwise be mirrored
+          # by nobody and fail to pull on a customer's box, months later.
+          refs="$(grep -rhoE 'forgejo\.platform\.svc:3000/unplatform/[a-z0-9._-]+:[A-Za-z0-9._-]+' artifact | sort -u)"
+          [ -n "$refs" ] || { echo "no images found in the artifact — refusing to report a mirror that copied nothing" >&2; exit 1; }
+          echo "== mirroring"; echo "$refs" | sed 's/^/   /'
+
+          for src in $refs; do
+            dst="$ZOT/${src#forgejo.platform.svc:3000/}"
+            buildctl --addr tcp://buildkitd.ci.svc:1234 build \
+              --frontend dockerfile.v0 \
+              --local context=. \
+              --local dockerfile=. \
+              --opt filename=mirror.Dockerfile \
+              --opt build-arg:SRC="$src" \
+              --output "type=image,name=${dst},push=true,registry.insecure=true" \
+              || { echo "could not mirror $src" >&2; exit 1; }
+          done
+
+          # Verify by reading zot back, anonymously — its accessControl grants
+          # anonymousPolicy read, which is also why a customer needs no pull
+          # credential. A push that reported success and left no tag is the
+          # failure this catches.
+          echo "== verifying"
+          for src in $refs; do
+            repo="${src#forgejo.platform.svc:3000/}"; tag="${repo##*:}"; repo="${repo%:*}"
+            curl -fsS "http://$ZOT/v2/$repo/tags/list" | grep -q "\"$tag\"" || {
+              echo "   MISSING after push: $repo:$tag" >&2; exit 1; }
+            echo "   ok $repo:$tag"
+          done
+          echo "mirrored $(echo "$refs" | wc -l) images into $ZOT"
