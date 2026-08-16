@@ -153,21 +153,24 @@ jobs:
             # :latest IS the freshly built image; the CronJobs beside it run
             # for the life of the environment, and those are the ones that
             # matter.
-            cat > /tmp/stamp.awk <<'AWK'
-function flush(   isJob) {
-  if (doc == "") return
-  isJob = (doc ~ /(^|\n)kind: Job([ \t]*(#.*)?)?\n/)
-  if (!isJob) gsub(/unplatform\/unplatformd:latest/, "unplatform/unplatformd:" PIN, doc)
-  else if (doc ~ /unplatform\/unplatformd:latest/) print "  left a Job floating (immutable template): " FILENAME > "/dev/stderr"
-  printf "%s", doc
-  doc = ""
-}
-/^---[ \t]*$/ { flush(); print; next }
-{ doc = doc $0 "\n" }
-END { flush() }
-AWK
+            # The program is inline and INDENTED: a heredoc body must start
+            # at column 0, which ends the YAML block scalar and makes this
+            # file unparseable — a workflow that dies in 0s with no log.
+            stamp_awk='
+              function flush(   isJob) {
+                if (doc == "") return
+                isJob = (doc ~ /(^|\n)kind: Job([ \t]*(#.*)?)?\n/)
+                if (!isJob) gsub(/unplatform\/unplatformd:latest/, "unplatform/unplatformd:" PIN, doc)
+                else if (doc ~ /unplatform\/unplatformd:latest/) print "  left a Job floating (immutable template): " FILENAME > "/dev/stderr"
+                printf "%s", doc
+                doc = ""
+              }
+              /^---[ \t]*$/ { flush(); print; next }
+              { doc = doc $0 "\n" }
+              END { flush() }
+            '
             for f in $(grep -rl "unplatform/unplatformd:latest" artifact/deploy || true); do
-              awk -v PIN="$pinned" -f /tmp/stamp.awk "$f" > "$f.stamped" && mv "$f.stamped" "$f" || \
+              awk -v PIN="$pinned" "$stamp_awk" "$f" > "$f.stamped" && mv "$f.stamped" "$f" || \
                 echo "WARNING: could not stamp $f" >&2
             done
             echo "floats remaining:"
