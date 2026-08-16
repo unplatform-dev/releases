@@ -87,6 +87,34 @@ jobs:
             echo "unplatform's deploy/ did not land — refusing to cut a thin release" >&2; exit 1; }
           test -f artifact/uncli/deploy/unroll.yaml || {
             echo "uncli's deploy/ did not land — a release without unroll strands every workspace" >&2; exit 1; }
+
+          # A release names ONE build of our own images. The console's Deploy
+          # button pins unplatformd's own manifest and nothing else, so three
+          # workloads that run the SAME binary — the wildcard renewer Job and
+          # CronJob, the mox cert CronJob — still say `:latest` with
+          # imagePullPolicy: Always, and silently ran whatever the registry's
+          # moving tag pointed at. That is the failure class unroll was built to
+          # end for workspace binaries, still live for these.
+          #
+          # The artifact is where it ends: the pinned tag is already in the tree
+          # we just assembled (the Deploy commit), so the cut reads it and makes
+          # every sibling say the same thing. No new build, no BOM entry — our
+          # images are excluded from the BOM precisely because one stamp pins
+          # them all.
+          pinned="$(sed -n 's|.*image: forgejo.platform.svc:3000/unplatform/unplatformd:\([0-9]\{8\}t[0-9]\{6\}-[0-9a-f]\{1,\}\).*|\1|p' \
+            artifact/deploy/apps/unplatformd/unplatformd.yaml | head -1)"
+          test -n "$pinned" || {
+            echo "no pinned unplatformd tag in the assembled tree — refusing to cut a release" >&2
+            echo "whose sidecar workloads would float on :latest" >&2; exit 1; }
+          find artifact/deploy -type f -exec sed -i \
+            "s|unplatform/unplatformd:latest|unplatform/unplatformd:${pinned}|g" {} +
+          # image LINES only: two comments in the tree discuss `unplatformd:latest`
+          # as prose, and a guard that cannot tell a ref from a sentence would
+          # fail every cut forever.
+          ! grep -rq "image:.*unplatform/unplatformd:latest" artifact/deploy || {
+            echo "a floating unplatformd ref survived the rewrite" >&2; exit 1; }
+          echo "pinned every unplatformd ref to ${pinned}"
+
           echo "assembled $(find artifact -type f | wc -l) files"
 
       # Two tags, ONE build: `current` is what the converger reads, and it must
