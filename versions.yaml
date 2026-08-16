@@ -69,6 +69,16 @@ zot.image: ghcr.io/project-zot/zot-linux-amd64
 zot.tag: v2.1.18
 zot.digest: sha256:34f18f783037f967dba10df02f9d4086c4d626f5643ef9f5e51e4a4547280a0b
 
+# oauth2-proxy is rendered by the seed's Go code (bootstrap seedtestingui.go),
+# never by a deploy/** manifest — which is exactly how it fell through the
+# reconstruction (the deploy scan cannot see it). The engine's own drift guard
+# (TestOAuth2ProxyImageMatchesBOM, reading this file via RELEASE_DIR) is what
+# caught the hole; genversions leaves it alone (no deploy match) and the pin's
+# authority is this entry + that test.
+oauth2proxy.image: quay.io/oauth2-proxy/oauth2-proxy
+oauth2proxy.tag: v7.15.3
+oauth2proxy.digest: sha256:10a1165743a192e1940b4708fb9647027185ce11a681a1c5519b442ff7f1f561
+
 # ── infra ───────────────────────────────────────────────────────────────────────────────
 flux-source-controller.image: ghcr.io/fluxcd/source-controller
 flux-source-controller.tag: v1.8.0
