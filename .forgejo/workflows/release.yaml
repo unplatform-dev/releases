@@ -252,15 +252,38 @@ jobs:
           [ -n "$refs" ] || { echo "no images found in the artifact — refusing to report a mirror that copied nothing" >&2; exit 1; }
           echo "== mirroring"; echo "$refs" | sed 's/^/   /'
 
+          # Each image lands under TWO tags: the one the artifact currently names,
+          # and the release stamp.
+          #
+          # The stamp is what closes the floating tags. The stamping rail above
+          # pins unplatformd because the Deploy button leaves a pinned tag in the
+          # tree to read; nothing leaves one for unrunner or dev-workstation-v4,
+          # so they still say :latest — and mirroring a moving tag copies whatever
+          # it pointed at that minute, which is exactly what sync.yaml means by
+          # "a moving tag is not a rollout".
+          #
+          # Resolving :latest to a digest would not survive this copy (a FROM
+          # re-export writes a new manifest), and hunting for a sibling ts-sha tag
+          # is archaeology that fails silently when there is not one. Giving every
+          # image the release stamp needs neither: the stamp already identifies
+          # this cut exactly, and one stamp pinning all four is the design the BOM
+          # was built around — it is why our own images are excluded from it.
+          #
+          # Both tags in ONE build, like the artifact push: pushing them
+          # separately would let them name different bytes for the width of a
+          # failure. Uniform, not just for the floats, so the eventual ref rewrite
+          # is one rule with no exceptions.
           for src in $refs; do
+            repo="${src#forgejo.platform.svc:3000/}"; repo="${repo%:*}"
             dst="$ZOT/${src#forgejo.platform.svc:3000/}"
+            dst_stamped="$ZOT/$repo:${{ steps.stamp.outputs.stamp }}"
             buildctl --addr tcp://buildkitd.ci.svc:1234 build \
               --frontend dockerfile.v0 \
               --local context=. \
               --local dockerfile=. \
               --opt filename=mirror.Dockerfile \
               --opt build-arg:SRC="$src" \
-              --output "type=image,name=${dst},push=true,registry.insecure=true" \
+              --output "type=image,\"name=${dst},${dst_stamped}\",push=true,registry.insecure=true" \
               || { echo "could not mirror $src" >&2; exit 1; }
           done
 
@@ -268,11 +291,18 @@ jobs:
           # anonymousPolicy read, which is also why a customer needs no pull
           # credential. A push that reported success and left no tag is the
           # failure this catches.
+          # BOTH tags are checked. The stamped one is the one a later ref rewrite
+          # will name, so it is the one whose absence would actually strand a
+          # customer — and it is the newer, less-exercised half of the push.
           echo "== verifying"
           for src in $refs; do
             repo="${src#forgejo.platform.svc:3000/}"; tag="${repo##*:}"; repo="${repo%:*}"
-            curl -fsS "http://$ZOT/v2/$repo/tags/list" | grep -q "\"$tag\"" || {
-              echo "   MISSING after push: $repo:$tag" >&2; exit 1; }
-            echo "   ok $repo:$tag"
+            tags="$(curl -fsS "http://$ZOT/v2/$repo/tags/list")" || {
+              echo "   cannot read $repo back from $ZOT" >&2; exit 1; }
+            for want in "$tag" "${{ steps.stamp.outputs.stamp }}"; do
+              echo "$tags" | grep -q "\"$want\"" || {
+                echo "   MISSING after push: $repo:$want" >&2; exit 1; }
+              echo "   ok $repo:$want"
+            done
           done
-          echo "mirrored $(echo "$refs" | wc -l) images into $ZOT"
+          echo "mirrored $(echo "$refs" | wc -l) images into $ZOT, each under its own tag and ${{ steps.stamp.outputs.stamp }}"
