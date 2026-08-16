@@ -60,8 +60,38 @@ docker buildx imagetools inspect --format '{{.Manifest.Digest}}' <image>:<tag>
 
 (`~/.docker` is read-only in a workspace — set `DOCKER_CONFIG` to a writable dir first.)
 
-## Not yet here
+## Cutting a release
 
-Release cutting — assembling `unplatform-manifests:<stamp>` from `unplatform:deploy/**` plus
-`uncli:deploy/**`, pushing images to `r.unplatform.dev`, and moving `unplatform-release:current`.
-That is the next phase; this repo is where it will live.
+`.forgejo/workflows/release.yaml`, run by hand (`workflow_dispatch`). Publishing a release is
+an act, not a side effect of a push — and the converger takes `current` by **equality**, so
+moving it is what rolls the fleet, in either direction. Re-cutting from an older commit of
+this repo is therefore the rollback.
+
+It clones `unplatform` and `uncli`, assembles one tree, and pushes it as a single OCI image
+built `FROM scratch` — which is the whole build. Flux's `OCIRepository` extracts the layers,
+so no `oras` or `crane` is involved, which matters: `unrunner` ships git, curl, nodejs and
+`buildctl` and nothing else, deliberately.
+
+```
+/RELEASE           stamp + the three source commits, so the artifact can answer
+                   "which commits is this?" without a CI log that ages out
+/deploy/**         unplatform's manifests, at the path sync.yaml already names
+/uncli/deploy/**   unroll + unauthor, today a separate Flux GitRepository pointing
+                   at a repo a customer will not have
+```
+
+Both tags — `:<stamp>` and `:current` — are pushed from **one** build, so they can never
+name different bytes.
+
+### The two things it deliberately does not do yet
+
+It does not mirror images to `r.unplatform.dev`, and it does not rewrite the `image:` refs
+inside the manifests; they still name `forgejo.platform.svc:3000`, exactly as in git.
+
+Rewriting the refs before the images are mirrored would produce an artifact whose pods
+cannot pull — and the first environment to converge on it is this one, the dogfood box. So
+the rewrite and the image sync land together, in the phase that adds the sync. When they do,
+this job gains one copy step and one `sed`; nothing else in the design changes.
+
+The registry is likewise the in-cluster Forgejo one for now, because the runner already
+holds its credentials and zot's push credential is a separate secret nothing wires up yet.
