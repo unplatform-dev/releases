@@ -82,6 +82,19 @@ jobs:
           # depends on nothing.
           tar -xf /tmp/p-bootstrap/bootstrap/internal/engine/seedpayload.tar -C /tmp/p-payload
           cp -r /tmp/p-unplatform/deploy /tmp/p-unplatform/.forgejo /tmp/p-head/
+          # The payload is a curated SUBSET of head, not a copy of it. Since
+          # 2026-08-17 it ships manifests and not source, so the two workflows
+          # that only ever built platform/ and unui/ are excluded from it on
+          # purpose (gensnapshot's sourceBuildWorkflows). Drop them from the head
+          # side too, or this guard reports "stale" forever on a payload that is
+          # exactly right.
+          #
+          # Duplicated from gensnapshot by necessity — this runner has no Go and
+          # cannot read that list. If a third file joins the exclusions there and
+          # not here, this guard reds every cut until someone notices; that is
+          # the failure mode to prefer over silently comparing nothing.
+          rm -f /tmp/p-head/.forgejo/workflows/build-image.yaml \
+                /tmp/p-head/.forgejo/workflows/check.yaml
           # A fresh install re-pins its own images — pinUnplatformdImageOp waits
           # for the build IT triggered and commits that tag — so a payload
           # carrying an older ts-sha is not stale in any way that reaches an
