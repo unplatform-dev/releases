@@ -182,43 +182,22 @@ jobs:
 
           echo "assembled $(find artifact -type f | wc -l) files"
 
-      # Two tags, ONE build: `current` is what the converger reads, and it must
-      # name the identical bytes as the stamp it resolves to. Pushing them
-      # separately would let the two drift for the width of a failure.
-      #
-      # Registry: the in-cluster Forgejo registry for now, because the runner
-      # already holds its credentials (/root/.docker) and zot's push credential
-      # is a separate secret nothing wires up yet. Moving to r.unplatform.dev is a
-      # change to IMAGE below plus that credential — not a change to this design.
-      - name: Build + push the artifact
-        run: |
-          set -eu
-          IMAGE=forgejo.platform.svc:3000/unplatform/manifests
-          buildctl --addr tcp://buildkitd.ci.svc:1234 build \
-            --frontend dockerfile.v0 \
-            --local context=artifact \
-            --local dockerfile=. \
-            --opt filename=artifact.Dockerfile \
-            --output "type=image,\"name=${IMAGE}:${{ steps.stamp.outputs.stamp }},${IMAGE}:current\",push=true,registry.insecure=true"
-          echo "released ${{ steps.stamp.outputs.stamp }}"
-
       # Copy every image the artifact names into the release registry (zot), so a
       # customer can pull the platform instead of BUILDING it. That is the last
       # thing keeping platform/ and unui/ SOURCE in the seed payload: today a
       # seeded environment's own CI builds unplatformd, because there is nowhere
       # else for the image to come from.
       #
-      # AFTER the artifact push, and hard-failing: the artifact is the thing that
-      # must not be blocked by a newer rail (same reasoning as the stamping step),
-      # but a mirror that quietly does not run is how you discover, on a customer's
-      # box, that the images were never there.
+      # BEFORE the artifact push, and hard-failing. It used to run after, back
+      # when nothing consumed the copies and the artifact must not be blocked by
+      # a newer rail. The next step rewrites the artifact's refs to name these
+      # copies, so that is inverted now: an artifact published against a mirror
+      # that did not run names images nobody has, and the first environment to
+      # reconcile it is this one.
       #
-      # Refs are NOT rewritten here. The artifact still says
-      # forgejo.platform.svc:3000, so nothing consumes these copies yet and this
-      # step cannot break a running cluster. Rewriting comes next, once the copies
-      # are proven — in that order, because a rewrite landing first would produce
-      # an artifact whose pods cannot pull, and the first environment to reconcile
-      # it is this one.
+      # It reads the refs from the assembled tree, which is why it must run
+      # before the rewrite as well as before the push — after the rewrite the
+      # refs name zot, and the source to copy FROM would be gone.
       - name: Mirror our images into the release registry
         env:
           ZOT_USER: unmirror
@@ -325,3 +304,62 @@ jobs:
             done
           done
           echo "mirrored $(echo "$refs" | wc -l) images into $ZOT, each under its own tag and ${{ steps.stamp.outputs.stamp }}"
+
+      # Point the artifact at each appliance's OWN registry, by the release stamp.
+      #
+      # registry.apps.svc:5000, not r.unplatform.dev: every appliance runs that
+      # same zot Service in namespace apps, so the ref resolves locally wherever
+      # it lands — ours pulls from ours, a customer's from theirs. Naming
+      # r.unplatform.dev instead would make every customer pull the platform from
+      # our box forever and would make an air-gapped install impossible. Their
+      # registry is filled by mirroring from r.unplatform.dev at install/upgrade,
+      # which is exactly what the mirror seam (seedmirror.go, mirror.hosted) was
+      # built for and has never once had anything to sync.
+      #
+      # By the STAMP, not the tag the tree carried: that is what makes the release
+      # self-consistent. unrunner and dev-workstation-v4 arrived here saying
+      # :latest and now name an immutable tag that exists because the step above
+      # pushed it.
+      #
+      # The artifact's OWN url (oci://.../unplatform/manifests, in sync.yaml)
+      # carries no :tag, so this pattern cannot match it. That is load-bearing:
+      # rewriting it would send Flux looking for the artifact in a registry the
+      # artifact is not pushed to. Moving the artifact to zot as well is a
+      # separate change, and a riskier one — it is how Flux finds anything.
+      - name: Point the artifact at the local registry
+        run: |
+          set -eu
+          STAMP='${{ steps.stamp.outputs.stamp }}'
+          before="$(grep -rl 'forgejo\.platform\.svc:3000/unplatform/' artifact | wc -l)"
+          find artifact -type f -exec sed -i \
+            "s|forgejo\.platform\.svc:3000/unplatform/\([a-z0-9._-]\{1,\}\):[A-Za-z0-9._-]\{1,\}|registry.apps.svc:5000/unplatform/\1:$STAMP|g" {} +
+
+          echo "== refs now"
+          grep -rhoE '(registry\.apps\.svc:5000|forgejo\.platform\.svc:3000)/unplatform/[a-z0-9._-]+:[A-Za-z0-9._-]+' artifact | sort -u | sed 's/^/   /'
+
+          # Nothing may still name the build registry with a tag. A leftover would
+          # be an image the mirror never copied under this stamp, and it would fail
+          # to pull on any appliance but this one.
+          left="$(grep -rhoE 'forgejo\.platform\.svc:3000/unplatform/[a-z0-9._-]+:[A-Za-z0-9._-]+' artifact | sort -u || true)"
+          if [ -n "$left" ]; then
+            echo "refs still naming the build registry after the rewrite:" >&2
+            echo "$left" | sed 's/^/   /' >&2
+            exit 1
+          fi
+          echo "rewrote refs in $before files to registry.apps.svc:5000 at $STAMP"
+
+      # Two tags, ONE build: `current` is what the converger reads, and it must
+      # name the identical bytes as the stamp it resolves to. Pushing them
+      # separately would let the two drift for the width of a failure.
+      #
+      - name: Build + push the artifact
+        run: |
+          set -eu
+          IMAGE=forgejo.platform.svc:3000/unplatform/manifests
+          buildctl --addr tcp://buildkitd.ci.svc:1234 build \
+            --frontend dockerfile.v0 \
+            --local context=artifact \
+            --local dockerfile=. \
+            --opt filename=artifact.Dockerfile \
+            --output "type=image,\"name=${IMAGE}:${{ steps.stamp.outputs.stamp }},${IMAGE}:current\",push=true,registry.insecure=true"
+          echo "released ${{ steps.stamp.outputs.stamp }}"
