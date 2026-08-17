@@ -92,6 +92,16 @@ jobs:
             echo "Regenerate in bootstrap (gensnapshot -unplatform), land it, re-dispatch." >&2
             exit 1
           fi
+          # The design system ships twice: unplatform/unui is the source,
+          # bootstrap/unui the vendored copy the wizard builds against (the
+          # @unui alias). bootstrap's PR gate audits parity against its
+          # SNAPSHOT-pinned sha, so only this tip-vs-tip watch notices when
+          # unplatform moves unui and nobody re-syncs the copy.
+          if ! git diff --no-index --stat /tmp/p-unplatform/unui /tmp/p-bootstrap/unui; then
+            echo "bootstrap's vendored unui/ disagrees with unplatform HEAD — refusing to cut." >&2
+            echo "Sync the copy in bootstrap (rm -rf unui && cp -r <unplatform-checkout>/unui unui), land it, re-dispatch." >&2
+            exit 1
+          fi
 
       # Shallow: only the tip's manifests go in the artifact, never history.
       # A failure here must stop the job — an artifact silently missing uncli's
